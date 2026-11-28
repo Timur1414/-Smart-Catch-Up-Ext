@@ -143,6 +143,10 @@ function find_profile_container(): HTMLElement | null {
     return container;
 }
 
+export function find_notification_list(): HTMLElement | null {
+    return find_profile_container()?.querySelector<HTMLElement>("div[role=list]") ?? null;
+}
+
 export async function try_inject(): Promise<boolean> {
     const profile_container: HTMLElement | null = find_profile_container();
     const notify_list: HTMLElement | null | undefined = profile_container?.querySelector<HTMLElement>("div[role=list]");
