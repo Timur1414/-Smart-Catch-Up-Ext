@@ -25,9 +25,9 @@ export function update_toggle_ui(toggle: HTMLElement, active: boolean): void {
     }
 }
 
-export function update_display_visibility(active: boolean): void {
-    const notify_list: HTMLElement | null = document.querySelector<HTMLElement>("div[role=list]");
-    const digest_container: HTMLElement | null = document.getElementById(DIGEST_CONTAINER_ID);
+function update_display_visibility(profile_container: HTMLElement, active: boolean): void {
+    const notify_list: HTMLElement | null = profile_container.querySelector<HTMLElement>("div[role=list]");
+    const digest_container: HTMLElement | null = profile_container.querySelector<HTMLElement>(`#${DIGEST_CONTAINER_ID}`);
     if (notify_list) {
         notify_list.style.display = active ? "none" : "";
     }
@@ -36,23 +36,20 @@ export function update_display_visibility(active: boolean): void {
     }
 }
 
-function ensure_digest_container(notify_list?: HTMLElement | null): HTMLElement {
-    let digest_container: HTMLElement | null = document.getElementById(DIGEST_CONTAINER_ID);
+function ensure_digest_container(profile_container: HTMLElement, notify_list: HTMLElement): HTMLElement {
+    let digest_container: HTMLElement | null = profile_container.querySelector<HTMLElement>(`#${DIGEST_CONTAINER_ID}`);
     if (!digest_container) {
         digest_container = create_digest_element();
-        const list: HTMLElement | null = notify_list ?? document.querySelector<HTMLElement>("div[role=list]");
-        if (list) {
-            list.insertAdjacentElement("afterend", digest_container);
-        }
+        notify_list.insertAdjacentElement("afterend", digest_container);
     }
     return digest_container;
 }
 
-export async function fetch_and_render_digest(notify_list?: HTMLElement | null): Promise<void> {
-    const digest_container: HTMLElement = ensure_digest_container(notify_list);
+async function fetch_and_render_digest(profile_container: HTMLElement, notify_list: HTMLElement): Promise<void> {
+    const digest_container: HTMLElement | null = ensure_digest_container(profile_container, notify_list);
     set_digest_loading(digest_container);
     try {
-        const response = await browser.runtime.sendMessage({
+        const response: any = await browser.runtime.sendMessage({
             type: "SET_NOTIFICATION_STATUS",
             enabled: true,
         });
@@ -70,43 +67,43 @@ export async function fetch_and_render_digest(notify_list?: HTMLElement | null):
     }
 }
 
-export async function sync_notification_state(): Promise<void> {
+async function sync_notification_state(profile_container: HTMLElement, notify_list: HTMLElement): Promise<void> {
     const data: {[key: string]: unknown} = await browser.storage.local.get([STORAGE_KEY]);
     const is_enabled: boolean = Boolean(data[STORAGE_KEY] ?? false);
-    const toggle: HTMLElement | null = document.getElementById(TOGGLE_CONTAINER_ID);
+    const toggle: HTMLElement | null = profile_container.querySelector<HTMLElement>(`#${TOGGLE_CONTAINER_ID}`);
     if (toggle) {
         update_toggle_ui(toggle, is_enabled);
     }
-    const notify_list: HTMLElement | null = document.querySelector<HTMLElement>("div[role=list]");
-    ensure_digest_container(notify_list);
-    update_display_visibility(is_enabled);
+    ensure_digest_container(profile_container, notify_list);
+    update_display_visibility(profile_container, is_enabled);
     if (is_enabled && !cached_digest_data) {
-        await fetch_and_render_digest(notify_list);
+        await fetch_and_render_digest(profile_container, notify_list);
     }
 }
 
-export async function inject_notification_toggle(
+async function inject_notification_toggle(
+    profile_container: HTMLElement,
     container: HTMLElement,
-    notify_list?: HTMLElement | null
+    notify_list: HTMLElement
 ): Promise<void> {
-    if (document.getElementById(TOGGLE_CONTAINER_ID)) {
-        await sync_notification_state();
+    if (profile_container.querySelector(`#${TOGGLE_CONTAINER_ID}`)) {
+        await sync_notification_state(profile_container, notify_list);
         return;
     }
     const data: {[key: string]: unknown} = await browser.storage.local.get([STORAGE_KEY]);
     let is_enabled: boolean = Boolean(data[STORAGE_KEY] ?? false);
     const toggle: HTMLDivElement = get_toggle_element(is_enabled);
-    ensure_digest_container(notify_list);
-    update_display_visibility(is_enabled);
+    ensure_digest_container(profile_container, notify_list);
+    update_display_visibility(profile_container, is_enabled);
     if (is_enabled) {
-        await fetch_and_render_digest(notify_list);
+        await fetch_and_render_digest(profile_container, notify_list);
     }
     toggle.addEventListener("click", async (e: PointerEvent) => {
         e.stopPropagation();
         e.preventDefault();
         is_enabled = !is_enabled;
         update_toggle_ui(toggle, is_enabled);
-        update_display_visibility(is_enabled);
+        update_display_visibility(profile_container, is_enabled);
         await browser.storage.local.set({ [STORAGE_KEY]: is_enabled });
         console.log("[VK Smart Catch-Up] Notifications toggle is now:", is_enabled ? "ON" : "OFF");
         window.dispatchEvent(
@@ -115,7 +112,7 @@ export async function inject_notification_toggle(
             })
         );
         if (is_enabled) {
-            await fetch_and_render_digest(notify_list);
+            await fetch_and_render_digest(profile_container, notify_list);
         } else {
             try {
                 await browser.runtime.sendMessage({
@@ -134,19 +131,24 @@ export async function inject_notification_toggle(
         container.style.alignItems = "center";
     }
     container.prepend(toggle);
-
     console.log("[VK Smart Catch-Up] Successfully injected toggle into header bar:", container);
 }
 
-export async function try_inject(): Promise<boolean> {
-    const notify_list: HTMLElement | null = document.querySelector<HTMLElement>("div[role=list]");
-    if (notify_list?.parentElement?.parentElement) {
-        if (document.getElementById("smart-catch-up-toggle-wrap")) {
-            await sync_notification_state();
-            return true;
-        }
-        await inject_notification_toggle(notify_list.parentElement, notify_list);
-        return true;
+function find_profile_container(): HTMLElement | null {
+    let container: HTMLSpanElement | null = Array.from(document.querySelectorAll("span"))
+        .find((span: HTMLSpanElement): boolean => span.textContent?.trim() === "Ваш профиль") ?? null;
+    for (let level: number = 0; level < 13 && container; level++) {
+        container = container.parentElement;
     }
-    return false;
+    return container;
+}
+
+export async function try_inject(): Promise<boolean> {
+    const profile_container: HTMLElement | null = find_profile_container();
+    const notify_list: HTMLElement | null | undefined = profile_container?.querySelector<HTMLElement>("div[role=list]");
+    if (!profile_container || !notify_list?.parentElement?.parentElement) {
+        return false;
+    }
+    await inject_notification_toggle(profile_container, notify_list.parentElement, notify_list);
+    return true;
 }
