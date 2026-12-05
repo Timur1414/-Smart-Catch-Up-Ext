@@ -4,6 +4,10 @@ import {is_notification_type_list, request_settings, SERVER_URL} from "../utils/
 const SENT_NOTIFICATION_HASHES_KEY = "smart_catch_up_sent_notification_hashes";
 const SETTINGS_PATH = "/api/ext/settings";
 
+function selectable_notification_types(types: string[]): string[] {
+    return types.filter((type) => type !== "no_type");
+}
+
 async function load_important_notification_settings() {
     const [available, selected] = await Promise.all([
         request_settings<{ code: number; message: string; types: string[] }>("/api/ext/notification_types"),
@@ -12,7 +16,11 @@ async function load_important_notification_settings() {
     if (!is_notification_type_list(available.types) || !is_notification_type_list(selected.important_types)) {
         throw new Error("Invalid notification types in settings response");
     }
-    return {success: true, types: available.types, important_types: selected.important_types};
+    return {
+        success: true,
+        types: selectable_notification_types(available.types),
+        important_types: selectable_notification_types(selected.important_types),
+    };
 }
 
 async function save_important_notification_settings(important_types: unknown) {
@@ -20,7 +28,7 @@ async function save_important_notification_settings(important_types: unknown) {
     await request_settings(SETTINGS_PATH, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
-        body: JSON.stringify({important_types: important_types}),
+        body: JSON.stringify({important_types: selectable_notification_types(important_types)}),
     });
     return {success: true};
 }
