@@ -1,4 +1,6 @@
-import {find_notification_list, try_inject} from "../components/inject.ts";
+import {find_notification_list, sync_notification_state, try_inject} from "../components/inject.ts";
+import {mount_notification_settings} from "../components/settings";
+import {NOTIFICATIONS_ENABLED_KEY} from "../utils/settings";
 import type {Notification} from "../utils/objects_interfaces";
 
 const NOTIFICATION_TEXT = /^(?<created_at>\d+\s*(?:сек|мин|ч|д|нед|мес|г|лет)\.?\s+назад|только что|сегодня|вчера)\s*(?<author>.*?)Действия\s*(?<payload>[\s\S]*)$/iu;
@@ -37,7 +39,14 @@ async function send_notifications(): Promise<void> {
 export default defineContentScript({
     matches: ["https://vk.ru/*"],
     runAt: "document_idle",
-    main(): void {
+    main(ctx): void {
+        mount_notification_settings(ctx);
+        const on_storage_change: Parameters<typeof browser.storage.onChanged.addListener>[0] = (changes, area) => {
+            const change = changes[NOTIFICATIONS_ENABLED_KEY];
+            if (area === "local" && change) sync_notification_state(Boolean(change.newValue));
+        };
+        browser.storage.onChanged.addListener(on_storage_change);
+        ctx.onInvalidated(() => browser.storage.onChanged.removeListener(on_storage_change));
         console.log("[VK Smart Catch-Up] Extension initialised on", window.location.href);
         document.addEventListener("click", async (e: PointerEvent) => {
             const target = e.target as HTMLElement | null;

@@ -1,7 +1,29 @@
 import type {Notification} from "../utils/objects_interfaces";
+import {is_notification_type_list, request_settings, SERVER_URL} from "../utils/backend";
 
-const SERVER_URL = "http://localhost:8080";
 const SENT_NOTIFICATION_HASHES_KEY = "smart_catch_up_sent_notification_hashes";
+const SETTINGS_PATH = "/api/ext/settings";
+
+async function load_important_notification_settings() {
+    const [available, selected] = await Promise.all([
+        request_settings<{ code: number; message: string; types: string[] }>("/api/ext/notification_types"),
+        request_settings<{ code: number; message: string; important_types: string[] }>(SETTINGS_PATH),
+    ]);
+    if (!is_notification_type_list(available.types) || !is_notification_type_list(selected.important_types)) {
+        throw new Error("Invalid notification types in settings response");
+    }
+    return {success: true, types: available.types, important_types: selected.important_types};
+}
+
+async function save_important_notification_settings(important_types: unknown) {
+    if (!is_notification_type_list(important_types)) throw new Error("Invalid notification types");
+    await request_settings(SETTINGS_PATH, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({important_types: important_types}),
+    });
+    return {success: true};
+}
 
 async function hash_notification({author, payload}: Notification): Promise<string> {
     const data = new TextEncoder().encode(JSON.stringify([author, payload]));
@@ -41,25 +63,34 @@ export default defineBackground(() => {
     console.log("[Smart Catch-Up] Background started");
     let notification_queue = Promise.resolve();
     browser.runtime.onMessage.addListener((message, sender, send_response) => {
+        if (message?.type === "GET_IMPORTANT_NOTIFICATION_SETTINGS" || message?.type === "SAVE_IMPORTANT_NOTIFICATION_SETTINGS") {
+            const result = message.type === "GET_IMPORTANT_NOTIFICATION_SETTINGS"
+                ? load_important_notification_settings()
+                : save_important_notification_settings(message.important_types);
+            void result.catch((error: unknown) => {
+                console.error("[VK Smart Catch-Up] Settings request failed:", error);
+                return {success: false, error: String(error)};
+            }).then(send_response);
+            return true;
+        }
         if (message?.type === "SET_NOTIFICATION_STATUS") {
             (async (): Promise<void> => {
                 if (!message.enabled) {
-                    send_response({ success: true, data: null });
+                    send_response({success: true, data: null});
                     return;
                 }
                 try {
                     const response: Response = await fetch(`${SERVER_URL}/api/ext/digest`);
                     if (!response.ok) {
                         console.error(`[VK Smart Catch-Up] Server returned ${response.status}`);
-                        send_response({ success: false, status: response.status });
+                        send_response({success: false, status: response.status});
                         return;
                     }
                     const data: any = await response.json();
-                    send_response({ success: true, data: data });
-                }
-                catch (error: any) {
+                    send_response({success: true, data: data});
+                } catch (error: any) {
                     console.error("[VK Smart Catch-Up] Fetch error:", error);
-                    send_response({ success: false, error: error.message });
+                    send_response({success: false, error: error.message});
                 }
             })();
             return true;

@@ -1,4 +1,5 @@
 import { get_toggle_element } from "../components/toggle";
+import { get_notifications_enabled, set_notifications_enabled } from "../utils/settings";
 import {
     create_digest_element,
     populate_digest_content,
@@ -9,11 +10,9 @@ import {
 
 const TOGGLE_CONTAINER_ID = "smart-catch-up-toggle-wrap";
 const DIGEST_CONTAINER_ID = "smart-catch-up-digest-wrap";
-const STORAGE_KEY = "smart_catch_up_notifications_enabled";
-
-let cached_digest_data: DigestData | null = null;
 
 export function update_toggle_ui(toggle: HTMLElement, active: boolean): void {
+    toggle.dataset.enabled = String(active);
     const track = toggle.querySelector(".scu-switch-track") as HTMLElement;
     const thumb = toggle.querySelector(".scu-switch-thumb") as HTMLElement;
     const icon_path = toggle.querySelector("svg path") as SVGPathElement;
@@ -59,7 +58,6 @@ async function fetch_and_render_digest(profile_container: HTMLElement, notify_li
             return;
         }
         const data: DigestData = response.data?.data ?? response.data;
-        cached_digest_data = data;
         populate_digest_content(digest_container, data);
     } catch (error: any) {
         console.error("[VK Smart Catch-Up] Error fetching digest:", error);
@@ -67,17 +65,24 @@ async function fetch_and_render_digest(profile_container: HTMLElement, notify_li
     }
 }
 
-async function sync_notification_state(profile_container: HTMLElement, notify_list: HTMLElement): Promise<void> {
-    const data: {[key: string]: unknown} = await browser.storage.local.get([STORAGE_KEY]);
-    const is_enabled: boolean = Boolean(data[STORAGE_KEY] ?? false);
-    const toggle: HTMLElement | null = profile_container.querySelector<HTMLElement>(`#${TOGGLE_CONTAINER_ID}`);
-    if (toggle) {
-        update_toggle_ui(toggle, is_enabled);
-    }
+function apply_notification_state(
+    toggle: HTMLElement, profile_container: HTMLElement, notify_list: HTMLElement, is_enabled: boolean
+): void {
+    const needs_digest = toggle.dataset.enabled !== "true" || !profile_container.querySelector(`#${DIGEST_CONTAINER_ID}`);
+    update_toggle_ui(toggle, is_enabled);
     ensure_digest_container(profile_container, notify_list);
     update_display_visibility(profile_container, is_enabled);
-    if (is_enabled && !cached_digest_data) {
-        await fetch_and_render_digest(profile_container, notify_list);
+    if (is_enabled && needs_digest) {
+        void fetch_and_render_digest(profile_container, notify_list);
+    }
+}
+
+export function sync_notification_state(is_enabled: boolean): void {
+    const profile_container = find_profile_container();
+    const toggle = profile_container?.querySelector<HTMLElement>(`#${TOGGLE_CONTAINER_ID}`);
+    const notify_list = profile_container?.querySelector<HTMLElement>("div[role=list]");
+    if (profile_container && toggle && notify_list) {
+        apply_notification_state(toggle, profile_container, notify_list, is_enabled);
     }
 }
 
@@ -86,42 +91,28 @@ async function inject_notification_toggle(
     container: HTMLElement,
     notify_list: HTMLElement
 ): Promise<void> {
-    if (profile_container.querySelector(`#${TOGGLE_CONTAINER_ID}`)) {
-        await sync_notification_state(profile_container, notify_list);
+    const existing_toggle = profile_container.querySelector<HTMLElement>(`#${TOGGLE_CONTAINER_ID}`);
+    if (existing_toggle) {
+        apply_notification_state(existing_toggle, profile_container, notify_list, existing_toggle.dataset.enabled === "true");
         return;
     }
-    const data: {[key: string]: unknown} = await browser.storage.local.get([STORAGE_KEY]);
-    let is_enabled: boolean = Boolean(data[STORAGE_KEY] ?? false);
+    const is_enabled = await get_notifications_enabled();
+    if (!container.isConnected || profile_container.querySelector(`#${TOGGLE_CONTAINER_ID}`)) return;
     const toggle: HTMLDivElement = get_toggle_element(is_enabled);
-    ensure_digest_container(profile_container, notify_list);
-    update_display_visibility(profile_container, is_enabled);
-    if (is_enabled) {
-        await fetch_and_render_digest(profile_container, notify_list);
-    }
+    let saving = false;
     toggle.addEventListener("click", async (e: PointerEvent) => {
         e.stopPropagation();
         e.preventDefault();
-        is_enabled = !is_enabled;
-        update_toggle_ui(toggle, is_enabled);
-        update_display_visibility(profile_container, is_enabled);
-        await browser.storage.local.set({ [STORAGE_KEY]: is_enabled });
-        console.log("[VK Smart Catch-Up] Notifications toggle is now:", is_enabled ? "ON" : "OFF");
-        window.dispatchEvent(
-            new CustomEvent("scu_notifications_toggle_change", {
-                detail: { enabled: is_enabled },
-            })
-        );
-        if (is_enabled) {
-            await fetch_and_render_digest(profile_container, notify_list);
-        } else {
-            try {
-                await browser.runtime.sendMessage({
-                    type: "SET_NOTIFICATION_STATUS",
-                    enabled: false,
-                });
-            } catch (err) {
-                console.warn("[VK Smart Catch-Up] Failed to notify background about toggle off", err);
-            }
+        if (saving) return;
+        saving = true;
+        try {
+            const enabled = toggle.dataset.enabled !== "true";
+            await set_notifications_enabled(enabled);
+            window.dispatchEvent(new CustomEvent("scu_notifications_toggle_change", {detail: {enabled}}));
+        } catch (error) {
+            console.error("[VK Smart Catch-Up] Failed to save setting:", error);
+        } finally {
+            saving = false;
         }
     });
 
@@ -131,6 +122,7 @@ async function inject_notification_toggle(
         container.style.alignItems = "center";
     }
     container.prepend(toggle);
+    apply_notification_state(toggle, profile_container, notify_list, is_enabled);
     console.log("[VK Smart Catch-Up] Successfully injected toggle into header bar:", container);
 }
 
