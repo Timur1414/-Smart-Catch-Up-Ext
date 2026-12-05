@@ -1,3 +1,9 @@
+export interface Notification {
+    created_at: string;
+    author: string;
+    payload: string;
+}
+
 export interface ImportantCategoryObject {
     notification: string;
     timestamp: string;
